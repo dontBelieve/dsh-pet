@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: file:;"
+    />
+    <title>dsh-pet 爬梯层</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        overflow: hidden;
+        user-select: none;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- 窗口本身常驻、整窗穿透；显隐只切这里的内容层，保证不改动顶层窗口顺序。 -->
+    <div id="ladder" class="dsh-pet-ladder" aria-hidden="true"></div>
+    <script src="./shared-core.js"></script>
+    <script src="./ladder.js"></script>
+  </body>
+</html>

@@ -87,6 +87,10 @@ const required = [
   'runtime/electron-helper/sprite/window-fit.js', // 桌面模式窗口落位与钳制补偿（sprite.js 的原型扩展，须在其后加载）
   'runtime/electron-helper/shared-core.js', // 桌面模式共享纯逻辑（src/shared 构建产物，window.PetShared）
   'runtime/electron-helper/index.html', // 桌面模式页面壳
+  'runtime/electron-helper/ladder.html', // 桌面模式固定梯子窗
+  'runtime/electron-helper/ladder.js', // 桌面模式固定梯子窗渲染引导
+  'assets/pic/ladder-rung-v3.png', // 固定梯子层横档平铺图（浏览器/桌面共用）
+  'assets/pic/ladder-rail-v3.png', // 固定梯子层竖轨木纹图（浏览器/桌面共用）
 ];
 for (const f of required) {
   existsSync(join(ROOT, f)) ? ok(`exists ${f}`) : fail(`missing ${f}`);

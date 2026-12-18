@@ -185,6 +185,38 @@ describe('createWalk —— 按播放时间推进', () => {
       frames.restore();
     }
   });
+
+  test('竖直动作：只改 top，结束提交目标 ry', () => {
+    const frames = withFakeFrames();
+    try {
+      const vertical = {
+        default: { minDist: 80, maxDist: 120, margin: 16, leadSec: 0.2, tailSec: 0.3 },
+        actions: [{ name: 'climb-up', direction: 'up' }],
+      } as unknown as MovesConfig;
+      const { walk, root, commits } = harness({ moves: () => vertical });
+      walk.tryMove();
+      const video = fakeVideo(10);
+      walk.start(video);
+      video.currentTime = 0.1;
+      frames.tick();
+      const startTop = parseFloat(root.style.top);
+      const startLeft = parseFloat(root.style.left);
+
+      video.currentTime = 5;
+      frames.tick();
+      assert.ok(parseFloat(root.style.top) < startTop, '向上移动时 top 应减小');
+      assert.equal(parseFloat(root.style.left), startLeft, '竖直移动不改 left');
+
+      video.currentTime = 9.8;
+      frames.tick();
+      assert.equal(commits.length, 1);
+      assert.equal(commits[0]!.rx, 0.5);
+      assert.ok(commits[0]!.ry < 0.5, '向上移动应提交更小的 ry');
+    } finally {
+      frames.restore();
+    }
+  });
+
   test('负距离：向 facing 反方向走 → 行进中在起点左侧，结束停在左侧', () => {
     const frames = withFakeFrames();
     try {

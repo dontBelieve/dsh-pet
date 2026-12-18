@@ -44,6 +44,12 @@ export interface CardViewProps {
   stageStyle: CSSProperties;
   /** 当前该挂的气泡；null 表示无气泡。 */
   bubble: ReactNode;
+  /** 当前动画是否为上下移动：显示固定梯子层。 */
+  ladderOn: boolean;
+  /** 动作开始时定格的短梯位置（视口坐标）；null 表示不显示或尚未量到舞台。 */
+  ladderStyle: CSSProperties | null;
+  /** 拖拽后的宠物中心 x（px）；null 表示仍按角落定位，由 CSS 与 root 同源计算。 */
+  ladderLeft: number | null;
   /** 悬浮提示是否点亮。 */
   tipOn: boolean;
   /** 宠物名：悬浮提示内容，同时作为命中区的无障碍名称。 */
@@ -77,6 +83,13 @@ export function makeCardView(rt: { h: typeof jsx }) {
   const { h } = rt;
 
   return function CardView(props: CardViewProps) {
+    const ladderStyle =
+      props.ladderStyle === null
+        ? props.ladderLeft === null
+          ? undefined
+          : { left: props.ladderLeft + 'px' }
+        : Object.assign({}, props.ladderStyle, props.ladderLeft === null ? null : { left: props.ladderLeft + 'px' });
+
     return h('div', {
       ref: props.rootRef,
       className: 'dsh-pet-root',
@@ -94,6 +107,12 @@ export function makeCardView(rt: { h: typeof jsx }) {
         props.rootStyle,
       ),
       children: [
+        // 固定梯子层常驻、只切 is-on：淡入淡出不靠节点挂卸，且不会参与宠物卡的布局。
+        h('div', {
+          className: 'dsh-pet-ladder' + (props.ladderOn ? ' is-on' : ''),
+          'aria-hidden': 'true',
+          style: ladderStyle,
+        }),
         // 气泡单槽；余额不可用说明也走这里，手动请求与命令气泡不受 whisperEnabled 限制。
         props.bubble,
         h('div', {

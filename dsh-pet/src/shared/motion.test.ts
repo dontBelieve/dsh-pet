@@ -6,7 +6,7 @@
  */
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { anchorPixel, fitWindowInArea, windowFitKey } from './motion.ts';
+import { anchorPixel, fitWindowInArea, planMove, resolveMoveDirection, windowFitKey } from './motion.ts';
 
 /** 实测窗口尺寸：左右余量 0.5×size，上余量取气泡/待办面板高度的最大值。 */
 const WINDOW = { width: 880, height: 782 };
@@ -167,6 +167,59 @@ describe('fitWindowInArea —— pin（窗口不许跨异缩放接缝）', () =>
     const fit = fitOf(bodyX, 300, { pin: LEFT });
     assert.equal(fit.x + fit.offsetX, bodyX, '本体右缘 = 1710，正好贴缝');
     assert.ok(fit.x + WINDOW.width <= 1710, '窗口仍不跨缝');
+  });
+});
+
+describe('resolveMoveDirection —— 移动方向折叠', () => {
+  test('facing 或未写：走水平轴，方向只看当前朝向', () => {
+    assert.deepEqual(resolveMoveDirection(undefined, 'left'), { axis: 'x', dir: -1 });
+    assert.deepEqual(resolveMoveDirection('facing', 'right'), { axis: 'x', dir: 1 });
+  });
+
+  test('up / down：走竖直轴，方向固定且不看朝向', () => {
+    assert.deepEqual(resolveMoveDirection('up', 'right'), { axis: 'y', dir: -1 });
+    assert.deepEqual(resolveMoveDirection('down', 'left'), { axis: 'y', dir: 1 });
+  });
+});
+
+describe('planMove —— X/Y 移动几何', () => {
+  const base = {
+    cx: 960,
+    cy: 540,
+    W: 1920,
+    H: 1080,
+    minDist: 100,
+    maxDist: 100,
+    margin: 20,
+    halfW: 220,
+    halfH: 124,
+    sideAllow: 50,
+  };
+
+  test('缺省 axis 保持水平：只改 rx，ry 不变', () => {
+    const plan = planMove({ ...base, dir: 1 });
+    assert.ok(plan);
+    assert.equal(plan.axis, 'x');
+    assert.ok(plan.to.rx > plan.from.rx);
+    assert.equal(plan.to.ry, plan.from.ry);
+  });
+
+  test('axis y：up / down 只改 ry，rx 不变', () => {
+    const up = planMove({ ...base, axis: 'y', dir: -1 });
+    const down = planMove({ ...base, axis: 'y', dir: 1 });
+    assert.ok(up);
+    assert.ok(down);
+    assert.equal(up.axis, 'y');
+    assert.equal(up.to.rx, up.from.rx);
+    assert.ok(up.to.ry < up.from.ry);
+    assert.ok(down.to.ry > down.from.ry);
+  });
+
+  test('axis y 越界：上下都按 halfH + margin 判定', () => {
+    const high = { ...base, cy: 200 };
+    // topBound = 20 + 124 = 144；向上 100 会落到 100 < 144，必须拒绝。
+    assert.equal(planMove({ ...high, axis: 'y', dir: -1 }), null);
+    assert.ok(planMove({ ...high, axis: 'y', dir: 1 }));
   });
 });
 

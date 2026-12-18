@@ -89,12 +89,21 @@ export function createWalk(deps: WalkDeps): Walk {
       const { halfW, halfH } = deps.metrics();
       const { width: W, height: H } = deps.viewport();
       let ratioX: number;
-      if (t <= move.leadSec) ratioX = move.startRatio;
-      else if (t >= duration - move.tailSec) ratioX = move.targetRatio;
-      // 按规划落点插值而不是 dir × 距离：minDist/maxDist 为负时符号必须保留，
-      // 否则规划往左、驱动往右，走完再跳回原本的方向。
-      else ratioX = move.startRatio + (move.targetRatio - move.startRatio) * ((t - move.leadSec) / travelWindow);
-      const box = { x: ratioX * W - halfW, y: move.startYRatio * H - halfH };
+      let ratioY: number;
+      if (t <= move.leadSec) {
+        ratioX = move.from.rx;
+        ratioY = move.from.ry;
+      } else if (t >= duration - move.tailSec) {
+        ratioX = move.to.rx;
+        ratioY = move.to.ry;
+      } else {
+        // 按规划落点插值而不是 dir × 距离：minDist/maxDist 为负时符号必须保留，
+        // 否则规划往左、驱动往右，走完再跳回原本的方向。
+        const progress = (t - move.leadSec) / travelWindow;
+        ratioX = move.from.rx + (move.to.rx - move.from.rx) * progress;
+        ratioY = move.from.ry + (move.to.ry - move.from.ry) * progress;
+      }
+      const box = { x: ratioX * W - halfW, y: ratioY * H - halfH };
       const rootEl = deps.root();
       if (rootEl) {
         rootEl.style.left = box.x + 'px';
@@ -107,7 +116,7 @@ export function createWalk(deps: WalkDeps): Walk {
       if (t < duration - move.tailSec) frame = requestAnimationFrame(step);
       else {
         frame = null;
-        deps.commit({ rx: move.targetRatio, ry: move.startYRatio });
+        deps.commit({ rx: move.to.rx, ry: move.to.ry });
       }
     };
     frame = requestAnimationFrame(step);
@@ -126,6 +135,7 @@ export function createWalk(deps: WalkDeps): Walk {
       center: deps.center(),
       viewport: deps.viewport(),
       halfW: metrics.halfW,
+      halfH: metrics.halfH,
       sideAllow: metrics.sideAllow,
     });
     if (action === null) return false;

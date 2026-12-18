@@ -19,9 +19,14 @@ export interface Rect {
 /** 显示位置：决定宠物在浏览器半侧与桌面中的可见性。 */
 export type PetDisplay = 'web' | 'desktop' | 'both' | 'none';
 
-/** 移动动作：动作名 + 可选覆盖参数（未写字段取 moves.default）。 */
+/** 移动方向：facing = 按当前左右朝向水平移动；up / down = 竖直移动。 */
+export type MoveDirection = 'facing' | 'up' | 'down';
+
+/** 移动动作：动作名 + 可选方向与覆盖参数（未写字段取 moves.default）。 */
 export interface MoveSpec {
   name: string;
+  /** 缺省 = facing（按当前朝向左右走）；up / down 让这个动作走 Y 轴。 */
+  direction?: MoveDirection;
   params?: Record<string, number>;
 }
 

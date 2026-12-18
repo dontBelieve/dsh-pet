@@ -19,7 +19,7 @@ type IpcHandler = (event: { sender: unknown }, payload?: unknown) => void;
 type StubWin = {
   loaded?: { file: string };
   visible: boolean;
-  calls: { top: unknown[]; ignore: unknown[] };
+  calls: { top: unknown[]; ignore: unknown[]; js: string[]; bounds: unknown[]; moveTop: boolean[] };
   emit: (e: string) => void;
 };
 
@@ -30,7 +30,22 @@ function createFakeElectron(created: StubWin[], ipc?: Map<string, IpcHandler>, l
   const makeWindow = (): unknown => {
     lifecycle?.push('window');
     const listeners = new Map<string, Array<() => void>>();
-    const calls = { top: [] as unknown[], ignore: [] as unknown[] };
+    const calls = {
+      top: [] as unknown[],
+      ignore: [] as unknown[],
+      js: [] as string[],
+      bounds: [] as unknown[],
+      moveTop: [] as boolean[],
+    };
+    const webContents = new Proxy(
+      {
+        executeJavaScript: async (code: string) => {
+          calls.js.push(code);
+          return {};
+        },
+      },
+      { get: (target, prop) => (prop in target ? target[prop as keyof typeof target] : noop) },
+    );
     const win = {
       id: created.length + 1,
       visible: false,
@@ -47,7 +62,9 @@ function createFakeElectron(created: StubWin[], ipc?: Map<string, IpcHandler>, l
       isVisible: () => win.visible,
       getBounds: () => ({ x: 0, y: 0, width: 924, height: 700 }),
       getContentBounds: () => ({ x: 0, y: 0, width: 640, height: 360 }),
-      webContents: new Proxy({ executeJavaScript: async () => ({}) }, { get: () => noop }),
+      setContentBounds: (rect: unknown) => calls.bounds.push(rect),
+      moveTop: () => calls.moveTop.push(true),
+      webContents,
     };
     const record = win as unknown as StubWin;
     created.push(record);
@@ -111,7 +128,7 @@ function createFakeX11Pointer(): unknown {
   };
 }
 
-test('给定一只宠物：主进程会建窗，并加载存在的 index.html', async () => {
+test('给定一只宠物：主进程会建梯子窗与宠物窗，并加载存在的页面', async () => {
   const created: StubWin[] = [];
   const originalLoad = (Module as unknown as { _load: (...args: unknown[]) => unknown })._load;
   const originalSetInterval = globalThis.setInterval;
@@ -141,11 +158,80 @@ test('给定一只宠物：主进程会建窗，并加载存在的 index.html', 
     process.env = originalEnv;
   }
 
-  assert.equal(created.length, 1, '一只宠物必须建出一个窗口（0 个就是桌面上什么都没有）');
-  const loaded = created[0]?.loaded;
-  assert.ok(loaded, '窗口必须调用 loadFile（否则窗口是空的）');
+  assert.equal(created.length, 2, '一只宠物必须建出梯子窗和宠物窗');
+  // 梯子窗先建、先显示，同为置顶窗时后建的宠物窗才会压在它上面；顺序不能反。
+  assert.match(created[0]?.loaded?.file ?? '', /ladder\.html$/, '先建的必须是梯子页');
+  assert.ok(existsSync(created[0]!.loaded!.file), '梯子页必须真实存在');
+  const loaded = created[1]?.loaded;
+  assert.ok(loaded, '宠物窗口必须调用 loadFile（否则窗口是空的）');
   assert.match(loaded.file, /index\.html$/, '加载的必须是渲染端页面');
   assert.ok(existsSync(loaded.file), '页面文件必须真实存在');
+});
+
+test('梯子层 IPC：宠物窗口切梯子状态时，只操作对应梯子窗并贴住本体中心', async () => {
+  const created: StubWin[] = [];
+  const ipc = new Map<string, IpcHandler>();
+  const helperDir = fileURLToPath(new URL('../../runtime/electron-helper/', import.meta.url));
+  const loader = Module as unknown as { _load: (...args: unknown[]) => unknown };
+  const originalLoad = loader._load;
+  const originalSetInterval = globalThis.setInterval;
+  const originalPlatform = process.platform;
+  const originalEnv = { ...process.env };
+  globalThis.setInterval = (() => 0) as unknown as typeof setInterval;
+  // 与 Linux 用例同一原则：每个 require('electron') 都必须拿到同一份替身，否则主进程 IPC 的
+  // BrowserWindow.fromWebContents 会落在另一份 lastWin 闭包里，查不到刚建的宠物窗。
+  const fake = createFakeElectron(created, ipc);
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  loader._load = function patched(request: unknown, ...rest: unknown[]) {
+    if (request === 'electron') return fake;
+    if (String(request).endsWith('x11-pointer.js')) return createFakeX11Pointer();
+    return originalLoad.call(this, request, ...rest);
+  };
+  Object.keys(require.cache).forEach((key) => key.startsWith(helperDir) && delete require.cache[key]);
+  process.env.DSH_PET_PETS = JSON.stringify([{ id: 'main', size: 462 }]);
+  process.env.DSH_PET_ELECTRON_PATH = process.execPath;
+  delete process.env.DSH_PET_BRIDGE;
+  delete process.env.DSH_PET_APP_MODE;
+
+  try {
+    require(fileURLToPath(new URL('../../runtime/electron-helper/main.js', import.meta.url)));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(created.length, 2, '先建梯子窗、再建宠物窗');
+    assert.ok(ipc.has('pet:set-ladder'), '必须注册梯子显隐 IPC');
+    const ladder = created[0]!;
+    ipc.get('pet:set-bounds')!(
+      { sender: {} },
+      { x: 0, y: 0, width: 924, height: 743, marginL: 231, marginT: 231, size: 462 },
+    );
+    ipc.get('pet:set-ladder')!({ sender: {} }, { visible: true, topRatio: 0.25, heightRatio: 0.5 });
+    assert.ok(
+      ladder.calls.js.some((code) => code.includes("is-on', true")),
+      '切到爬梯动作应点亮梯子内容',
+    );
+    const placed = ladder.calls.bounds[ladder.calls.bounds.length - 1] as
+      { x: number; y: number; width: number; height: number } | undefined;
+    assert.ok(placed, '亮梯子时应按本体位置摆位');
+    assert.equal(placed.width, Math.round(462 * 0.36));
+    assert.ok(Math.abs(placed.x + placed.width / 2 - 462) <= 0.5, '梯子中心应贴住宠物本体中心');
+    assert.equal(placed.y, Math.round(0.25 * 360));
+    assert.equal(placed.height, Math.round(0.5 * 360));
+    assert.ok(created[1]!.calls.moveTop.length > 0, '梯子窗被搬动后必须把宠物窗重新提回顶部');
+    ipc.get('pet:set-ladder')!({ sender: {} }, { visible: true, topRatio: 0.5, heightRatio: 0.25 });
+    const moved = ladder.calls.bounds[ladder.calls.bounds.length - 1] as { y: number; height: number } | undefined;
+    assert.equal(moved?.y, Math.round(0.5 * 360), '同名梯子重播时范围也要更新');
+    assert.equal(moved?.height, Math.round(0.25 * 360));
+    ipc.get('pet:set-ladder')!({ sender: {} }, { visible: false });
+    assert.ok(
+      ladder.calls.js.some((code) => code.includes("is-on', false")),
+      '离开爬梯动作应收起梯子内容',
+    );
+  } finally {
+    loader._load = originalLoad;
+    globalThis.setInterval = originalSetInterval;
+    Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true });
+    process.env = originalEnv;
+    Object.keys(require.cache).forEach((key) => key.startsWith(helperDir) && delete require.cache[key]);
+  }
 });
 
 test('macOS 在首次建窗前关闭 AppKit 自动跨屏布局，其他平台不调用 macOS 偏好 API', async () => {
@@ -177,10 +263,12 @@ test('macOS 在首次建窗前关闭 AppKit 自动跨屏布局，其他平台不
       Object.keys(require.cache).forEach((key) => key.startsWith(helperDir) && delete require.cache[key]);
       require(helperDir + 'main.js');
       await new Promise((resolve) => originalTimeout(resolve, 30));
-      assert.equal(created.length, 1, platform + ' 应建出一个窗口');
+      assert.equal(created.length, 2, platform + ' 应建出一个梯子窗和一个宠物窗');
       assert.deepEqual(
         lifecycle,
-        platform === 'darwin' ? [{ defaults: { NSScreenLayoutAdjustOnWindowMove: false } }, 'window'] : ['window'],
+        platform === 'darwin'
+          ? [{ defaults: { NSScreenLayoutAdjustOnWindowMove: false } }, 'window', 'window']
+          : ['window', 'window'],
       );
     }
   } finally {
@@ -217,7 +305,9 @@ test('Linux XWayland 窗口接线：裁剪 ShapeInput、重置补刷与静态去
   try {
     require(helperDir + '/main.js');
     await new Promise((r) => setTimeout(r, 30));
-    const [w, poll] = [created[0]!, ticks.find((t) => t.ms === 60)!.fn];
+    // created[0] 现在是梯子窗；这条用例只驱动宠物窗口，按加载的页面挑出来。
+    const w = created.find((item) => item.loaded?.file.endsWith('index.html'))!;
+    const poll = ticks.find((t) => t.ms === 60)!.fn;
     assert.deepEqual([w.calls.ignore.length, shapeCalls.length], [0, 1]);
     w.visible = true;
     w.emit('show');

@@ -9,7 +9,9 @@ import { pick } from '../../../shared/pickers.ts';
 import { postAction } from '../../../shared/state.ts';
 import { ROUTE_PATH } from '../../../shared/constants.ts';
 import { resolveFontPx } from '../../../shared/fonts.ts';
+import { LADDER_FEET_RATIO, ladderGeometry, ladderSpec } from '../../../shared/ladder.ts';
 import { resolvePetSizePx } from '../../../shared/pet-size.ts';
+import type { CSSProperties } from 'react';
 import { makeBalanceBubble, makeEnvBubble, makeWhisperBubble } from '../../bubble.ts';
 import { makeTodoBubble } from '../../todo-bubble.ts';
 import { makeNoteBubble } from '../../note-bubble.ts';
@@ -108,6 +110,8 @@ export function createCardRuntime(rt: PetRuntime) {
     const videoARef = useRef<HTMLVideoElement | null>(null);
     const videoBRef = useRef<HTMLVideoElement | null>(null);
     const tipRef = useRef<HTMLDivElement | null>(null);
+    // 梯子位置在爬梯动作开始时定格：窗口随后上下移动，梯子留在屏幕上不动。
+    const [ladderStyle, setLadderStyle] = useState<CSSProperties | null>(null);
 
     // 回执在 playback-report.ts：地址、请求体与失败日志都在那里，这里只要一个函数。
     const reportPlayback = makePlaybackReporter({ petId: cfg.id });
@@ -296,6 +300,23 @@ export function createCardRuntime(rt: PetRuntime) {
       // eslint-disable-next-line react-hooks/exhaustive-deps -- 只按叶子变化次数触发，sleep 是当拍快照
     }, [sleepTick]);
 
+    // 梯子只在一次爬梯动作开始时量一次：此刻宠物还在本次起点，之后位移不改它的屏幕坐标。
+    // anim 变化覆盖上 / 下动作切换；seq 变化覆盖同名动作重播，避免连续两段同名爬梯沿用上一段位置。
+    useEffect(() => {
+      const spec = ladderSpec(petAnims, state.anim, size);
+      if (!spec) {
+        setLadderStyle(null);
+        return;
+      }
+      const stage = stageRef.current;
+      if (!stage) return;
+      const rect = stage.getBoundingClientRect();
+      const feetY = rect.top + rect.height * LADDER_FEET_RATIO;
+      const geometry = ladderGeometry(spec, size, feetY);
+      setLadderStyle({ top: geometry.top, height: geometry.height, bottom: 'auto' });
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在动画换源时定格；后续移动 / 重排不应重算梯子位置
+    }, [state.anim, state.seq]);
+
     const stageStyle = petStageStyle(bottomPad);
     const rootStyle = petRootStyle(
       customPos,
@@ -310,6 +331,12 @@ export function createCardRuntime(rt: PetRuntime) {
       facing,
       fontBubblePx: fontPx.bubble,
       fontTipPx: fontPx.tip,
+      // 梯子跟当前动画走：上下移动的整段动画（含起始转身与结束转回）都保持显示。
+      // 短梯范围在动作开始时按脚底位置与动作行程定格，见上面的 effect。
+      // 角落定位时 left 交给 CSS 与 root 同源计算；只有拖拽后的自定义中心需要显式给 x。
+      ladderLeft: customPos === null ? null : customPos.rx * window.innerWidth,
+      ladderOn: ladderSpec(petAnims, state.anim, size) !== null,
+      ladderStyle,
       marginX: margin.x,
       marginY: margin.y,
       name: cfg.name,

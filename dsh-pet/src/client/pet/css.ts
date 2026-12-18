@@ -5,6 +5,7 @@
  * @module dsh-pet/src/client/pet/css
  */
 import { PET_ALPHA_FIX_ENABLED, ROUTE_PATH } from '../../shared/constants.ts';
+import { LADDER_CSS } from '../../shared/ladder.ts';
 import { MENU_CSS } from '../../shared/menu.ts';
 import { TOOLTIP_CSS } from '../../shared/tooltip.ts';
 
@@ -14,6 +15,8 @@ const ALPHA_FIX_FILTER = PET_ALPHA_FIX_ENABLED ? ';filter:url(#dsh-pet-alpha-fix
 /** 宠物页面样式表。 */
 const PET_CSS = [
   '.dsh-pet-root{position:fixed;z-index:40;pointer-events:none;user-select:none}',
+  // 爬梯层两段木梯画面：与桌面端 helper 各自传自己可访问的资源地址，样式表本身共用。
+  `.dsh-pet-root{--dsh-ladder-rung-art:url("${ROUTE_PATH}/pic/ladder-rung-v3.png");--dsh-ladder-rail-art:url("${ROUTE_PATH}/pic/ladder-rail-v3.png")}`,
   '.dsh-pet-root[data-corner="bottom-right"]{right:var(--dsh-pet-mx,24px);bottom:var(--dsh-pet-my,0)}',
   '.dsh-pet-root[data-corner="bottom-left"]{left:var(--dsh-pet-mx,24px);bottom:var(--dsh-pet-my,0)}',
   '.dsh-pet-root[data-corner="top-right"]{right:var(--dsh-pet-mx,24px);top:var(--dsh-pet-my,0)}',
@@ -22,6 +25,13 @@ const PET_CSS = [
   // 与桌面 helper 同一条修正（开关是共享常量 PET_ALPHA_FIX_ENABLED），滤镜定义见 ensureAlphaFilter。
   `.dsh-pet-video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;opacity:0;transition:opacity .18s ease;transform-origin:center${ALPHA_FIX_FILTER}}`,
   '.dsh-pet-video.is-front{opacity:1}',
+  // 爬梯层：两端共用同一份梯子样式；浏览器这边把它压在宠物根节点的层叠上下文底部。
+  // 有 customPos 时由 runtime 给 inline left；沿角落定位时用与 root 同源的 margin / 尺寸变量算中心，
+  // 这样窗口缩放时梯子仍贴着宠物、且不会反过来依赖 root 的 left（fixed 子元素不继承父级定位）。
+  LADDER_CSS,
+  '.dsh-pet-root .dsh-pet-ladder{z-index:-1}',
+  '.dsh-pet-root[data-corner="bottom-left"] .dsh-pet-ladder,.dsh-pet-root[data-corner="top-left"] .dsh-pet-ladder{left:calc(var(--dsh-pet-mx,24px) + var(--dsh-pet-size,462px)/2)}',
+  '.dsh-pet-root[data-corner="bottom-right"] .dsh-pet-ladder,.dsh-pet-root[data-corner="top-right"] .dsh-pet-ladder{left:calc(100% - var(--dsh-pet-mx,24px) - var(--dsh-pet-size,462px)/2)}',
   // 触屏拖拽必需：缺 touch-action:none 时浏览器会把手势判成滚动并触发 pointercancel；
   // 两条 -webkit-* 抑制长按选中与 iOS 长按系统菜单。
   `.dsh-pet-hit{position:absolute;pointer-events:auto;cursor:url("${ROUTE_PATH}/pic/cursor-grab.png") 16 16, grab;z-index:1;touch-action:none;-webkit-user-select:none;-webkit-touch-callout:none}`,

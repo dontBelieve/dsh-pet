@@ -74,6 +74,14 @@ function registerIpc({ ipcMain, petWindows, shell, openTarget, petRoute }) {
     }
   });
 
+  // 梯子层显隐：渲染端换到 up/down 移动动作时通知，并附上本次短梯的窗口归一化范围；
+  // 梯子窗位置与层级由 windows 模块维护。
+  ipcMain.on('pet:set-ladder', (event, payload) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed()) return;
+    petWindows.setLadderVisibleForWindow(win, payload);
+  });
+
   // 碰撞结果转发：飞行方窗口检测到撞到 targetId → 把动量结果（目标新初速）转发给目标窗口
   ipcMain.on('pet:collide-result', (event, payload) => {
     const targetId = payload && typeof payload === 'object' ? String(payload.targetId || '') : '';

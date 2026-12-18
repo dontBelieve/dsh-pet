@@ -7,18 +7,44 @@
  */
 import { randomBetween } from './pickers.ts';
 import { rectAtPoint, rectBottom, rectRight } from './displays.ts';
-import type { Corner, Rect } from './types.ts';
+import type { Corner, MoveDirection, Rect } from './types.ts';
 
-/** 一次移动的几何参数（比例坐标）。 */
-export interface MovePlan {
-  startRatio: number;
-  startYRatio: number;
-  targetRatio: number;
-  totalRatio: number;
+/** 移动轴：x = 左右，y = 上下。 */
+export type MoveAxis = 'x' | 'y';
+
+/** 视口比例坐标（宠物中心）：rx 对应宽，ry 对应高。 */
+export interface RatioPoint {
+  rx: number;
+  ry: number;
 }
 
+/** 一次移动的起点与终点（视口比例，宠物中心）及移动轴。 */
+export interface MovePlan {
+  from: RatioPoint;
+  to: RatioPoint;
+  axis: MoveAxis;
+}
+
+/**
+ * 把配置方向折成移动轴与方向符号。
+ *
+ * @param direction - 配置的移动方向；缺省 / facing = 水平。
+ * @param facing - 当前朝向，只影响水平移动的方向。
+ * @returns 移动轴与轴上的 +1/-1（x 向右 / y 向下为正）。
+ */
+export const resolveMoveDirection = (
+  direction: MoveDirection | undefined,
+  facing: 'left' | 'right',
+): { axis: MoveAxis; dir: 1 | -1 } => {
+  if (direction === 'up') return { axis: 'y', dir: -1 };
+  if (direction === 'down') return { axis: 'y', dir: 1 };
+  return { axis: 'x', dir: facing === 'right' ? 1 : -1 };
+};
+
 /** 计算一次移动的起点/终点比例坐标；目标越出边界（含边距）时返回 null。
- *  sideAllow = 左右透明边余量：边界按身体贴边而不是按整个视频盒贴边，宠物能走到屏幕边缘、身体不越界。
+ *  axis 缺省 x（旧行为）；Y 轴移动按半高与上下边界判定。
+ *  sideAllow = 左右透明边余量：边界按身体贴边而不是按整个视频盒贴边，宠物能走到屏幕边缘、身体不越界；
+ *  只在 X 轴移动使用。
  *  areas 传入时（桌面多显示器）改判工作区并集：缝隙两侧都有屏即可骑缝走过，外接矩形的空洞走不进去；
  *  不传时按 W/H 单矩形判定，浏览器半侧行为不变。 */
 export const planMove = (o: {
@@ -31,13 +57,32 @@ export const planMove = (o: {
   maxDist: number;
   margin: number;
   halfW: number;
+  /** X 轴移动不看它；Y 轴移动用它算上下边界。 */
+  halfH: number;
+  /** 移动轴；缺省 x（保持旧配置行为）。 */
+  axis?: MoveAxis;
   /** 可选：身体相对视频盒左/右各留多少像素（默认 0 = 按视频盒贴边） */
   sideAllow?: number;
   /** 可选：显示器工作区列表（与 cx/cy 同坐标系）。给了就按并集判定落点可达性 */
   areas?: Rect[];
 }): MovePlan | null => {
   const side = o.sideAllow ?? 0;
+  const axis = o.axis ?? 'x';
   const distance = randomBetween(o.minDist, o.maxDist);
+  const from: RatioPoint = { rx: o.cx / o.W, ry: o.cy / o.H };
+  if (axis === 'y') {
+    const target = o.cy + o.dir * distance;
+    if (o.areas && o.areas.length > 0) {
+      // 身体上下缘各外扩 margin 后都得落在某块屏上
+      if (!rectAtPoint(o.areas, o.cx, target - o.halfH - o.margin)) return null;
+      if (!rectAtPoint(o.areas, o.cx, target + o.halfH + o.margin)) return null;
+    } else {
+      const topBound = o.margin + o.halfH;
+      const bottomBound = o.H - o.margin - o.halfH;
+      if (target < topBound || target > bottomBound) return null;
+    }
+    return { from, to: { rx: from.rx, ry: target / o.H }, axis };
+  }
   const target = o.cx + o.dir * distance;
   if (o.areas && o.areas.length > 0) {
     // 身体左右缘各外扩 margin 后都得落在某块屏上（可以分属不同屏 = 允许骑缝行走）
@@ -50,12 +95,7 @@ export const planMove = (o: {
     const rightBound = o.W - o.margin - o.halfW + side;
     if (target < leftBound || target > rightBound) return null;
   }
-  return {
-    startRatio: o.cx / o.W,
-    startYRatio: o.cy / o.H,
-    targetRatio: target / o.W,
-    totalRatio: Math.abs(target - o.cx) / o.W,
-  };
+  return { from, to: { rx: target / o.W, ry: from.ry }, axis };
 };
 
 /**

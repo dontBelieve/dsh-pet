@@ -308,6 +308,7 @@ describe('anchorPixel / planMove —— 角落与漫游不进空洞', () => {
       maxDist: 600,
       margin: 24,
       halfW: SIZE / 2,
+      halfH: PET_H / 2,
       sideAllow: SIDE_ALLOW,
       areas: AREAS,
     };
@@ -328,11 +329,12 @@ describe('anchorPixel / planMove —— 角落与漫游不进空洞', () => {
       maxDist: 500,
       margin: 24,
       halfW: SIZE / 2,
+      halfH: PET_H / 2,
       sideAllow: SIDE_ALLOW,
       areas: AREAS,
     });
     assert.ok(plan, '跨屏漫游不该被屏缝挡住');
-    assert.ok(Math.abs(plan.targetRatio * 3795 - 2800) < 1);
+    assert.ok(Math.abs(plan.to.rx * 3795 - 2800) < 1);
   });
 
   test('锁定语义：areas 只给当前那块屏 ⇒ 同高度跨屏的那一步被拒', () => {
@@ -346,6 +348,7 @@ describe('anchorPixel / planMove —— 角落与漫游不进空洞', () => {
       maxDist: 500,
       margin: 24,
       halfW: SIZE / 2,
+      halfH: PET_H / 2,
       sideAllow: SIDE_ALLOW,
     };
     assert.ok(planMove({ ...common, dir: 1, areas: AREAS }), '并集：跨屏那一步可达');
@@ -366,6 +369,7 @@ describe('anchorPixel / planMove —— 角落与漫游不进空洞', () => {
       maxDist: 300,
       margin: 24,
       halfW: SIZE / 2,
+      halfH: PET_H / 2,
       sideAllow: SIDE_ALLOW,
     };
     assert.ok(planMove({ ...base, dir: 1 }));

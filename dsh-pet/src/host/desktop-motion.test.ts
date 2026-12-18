@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import * as physics from '../shared/physics.ts';
 import { pick } from '../shared/pickers.ts';
+import { planMove, resolveMoveDirection } from '../shared/motion.ts';
+import { PET_REF_WIDTH } from '../shared/constants.ts';
 import type { Rect } from '../shared/types.ts';
 
 const require = createRequire(import.meta.url);
@@ -16,8 +18,9 @@ const AREA: Rect = { x: 0, y: 0, width: 1920, height: 1040 };
 
 const globals = globalThis as unknown as Record<string, unknown>;
 globals.PetSprite = function PetSprite() {};
-globals.S = { ...physics, pick };
+globals.S = { ...physics, pick, planMove, resolveMoveDirection, PET_REF_WIDTH };
 globals.VIEW = { x: 0, y: 0, w: 1920, h: 1080 };
+globals.AREAS = [AREA];
 globals.toScreen = (v: number): number => v;
 globals.window = {
   matchMedia: () => ({ matches: false }),
@@ -27,6 +30,7 @@ globals.window = {
 require('../../runtime/electron-helper/sprite/motion.js');
 // 倾斜是独立 mixin：motion.js 的抛掷循环会调 updateTilt，必须一起加载。
 require('../../runtime/electron-helper/sprite/tilt.js');
+require('../../runtime/electron-helper/sprite/playback.js');
 
 const spriteProto = (globals.PetSprite as { prototype: Record<string, unknown> }).prototype;
 const origStartSquash = spriteProto.startSquash as (el: { style: Record<string, string> }, depth?: number) => void;
@@ -70,7 +74,16 @@ interface MotionSprite {
   pos: { x: number; y: number };
   customPos: { rx: number; ry: number } | null;
   videoA: { style: Record<string, string> };
+  pendingMove: {
+    from: { rx: number; ry: number };
+    to: { rx: number; ry: number };
+    axis: 'x' | 'y';
+    dir: 1 | -1;
+    leadSec: number;
+    tailSec: number;
+  } | null;
   startThrow(px: number, py: number, vx: number, vy: number): void;
+  startMoveDrive(el: { duration: number; currentTime: number }): void;
 }
 
 /** 构造挂有真实 motion.js 原型方法的最小精灵替身。 */
@@ -130,6 +143,70 @@ function makeMotionSprite(areas: Rect[] = [AREA]) {
   }) as MotionSprite;
   return { sprite, space, played, squashes };
 }
+
+describe('sprite/motion.js —— 竖直走位驱动', () => {
+  test('只改 Y，结束提交目标比例', () => {
+    const frames = withFakeFrames();
+    try {
+      const { sprite } = makeMotionSprite();
+      const video = { duration: 10, currentTime: 0 };
+      sprite.pendingMove = {
+        from: { rx: 0.5, ry: 0.5 },
+        to: { rx: 0.5, ry: 0.25 },
+        axis: 'y',
+        dir: -1,
+        leadSec: 0.2,
+        tailSec: 0.3,
+      };
+      sprite.startMoveDrive(video);
+
+      video.currentTime = 0.1; // 起脚窗口内：停在起点
+      frames.tick(16);
+      const startX = sprite.pos.x;
+      const startY = sprite.pos.y;
+
+      video.currentTime = 5; // 行进中：只上移
+      frames.tick(16);
+      assert.equal(sprite.pos.x, startX, '竖直移动不该改 x');
+      assert.ok(sprite.pos.y < startY, '向上移动时 y 应减小');
+
+      video.currentTime = 9.8; // 收脚：停在目标并提交
+      frames.tick(16);
+      assert.deepEqual(sprite.customPos, { rx: 0.5, ry: 0.25 });
+      assert.equal(frames.queued, 0);
+    } finally {
+      frames.restore();
+    }
+  });
+});
+
+describe('sprite/playback.js —— 竖直动作接线', () => {
+  test('缺省按朝向水平、direction=up 走 Y 轴', () => {
+    const { sprite } = makeMotionSprite();
+    const switched: string[] = [];
+    Object.assign(sprite, {
+      animations: {
+        moves: {
+          default: { minDist: 60, maxDist: 240, margin: 20, leadSec: 2, tailSec: 2 },
+          actions: [{ name: 'climb-up', direction: 'up' }],
+        },
+      },
+      currentCenterX: () => 960,
+      currentCenterY: () => 540,
+      switchTo: (name: string) => {
+        switched.push(name);
+      },
+    });
+    const tryMove = spriteProto.tryMove as (this: unknown) => boolean | string;
+    assert.equal(tryMove.call(sprite), 'climb-up');
+    assert.deepEqual(switched, ['climb-up']);
+    assert.ok(sprite.pendingMove);
+    assert.equal(sprite.pendingMove.axis, 'y');
+    assert.equal(sprite.pendingMove.dir, -1);
+    assert.equal(sprite.pendingMove.from.rx, sprite.pendingMove.to.rx);
+    assert.ok(sprite.pendingMove.to.ry < sprite.pendingMove.from.ry);
+  });
+});
 
 describe('sprite/motion.js —— 多子步抛掷撞击动画与落地 Q 弹接线', () => {
   test('高速撞左墙并在同帧反弹离墙：触发 playOnce 撞击动画，不误触落地挤压', () => {

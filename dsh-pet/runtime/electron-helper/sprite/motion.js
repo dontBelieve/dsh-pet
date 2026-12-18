@@ -12,7 +12,7 @@ Object.assign(PetSprite.prototype, {
     const pm = this.pendingMove;
     if (!pm || this.moveRef !== null) return;
     this.pendingMove = null;
-    const { startRatio, startYRatio, targetRatio, leadSec, tailSec } = pm;
+    const { from, to, leadSec, tailSec } = pm;
     const duration = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 10.09;
     const travelWindow = Math.max(0.1, duration - leadSec - tailSec);
     const token = ++this.moveToken;
@@ -22,18 +22,27 @@ Object.assign(PetSprite.prototype, {
       if (this.moveToken !== token) return;
       const t = el.currentTime || 0;
       let ratioX;
-      if (t <= leadSec) ratioX = startRatio;
-      else if (t >= duration - tailSec) ratioX = targetRatio;
-      // 按规划落点插值而不是 dir × 距离：minDist/maxDist 为负时符号必须保留，
-      // 否则规划往左、驱动往右，走完再跳回原本的方向。
-      else ratioX = startRatio + (targetRatio - startRatio) * ((t - leadSec) / travelWindow);
+      let ratioY;
+      if (t <= leadSec) {
+        ratioX = from.rx;
+        ratioY = from.ry;
+      } else if (t >= duration - tailSec) {
+        ratioX = to.rx;
+        ratioY = to.ry;
+      } else {
+        // 按规划落点插值而不是 dir × 距离：minDist/maxDist 为负时符号必须保留，
+        // 否则规划往左、驱动往右，走完再跳回原本的方向。
+        const progress = (t - leadSec) / travelWindow;
+        ratioX = from.rx + (to.rx - from.rx) * progress;
+        ratioY = from.ry + (to.ry - from.ry) * progress;
+      }
       // 移动的是窗口（宠物包围盒跟随）；本体在窗口内的偏移由 sendBounds 按钳制情况算
-      this.sendBounds(ratioX * W - this.halfW, startYRatio * H - this.halfH);
+      this.sendBounds(ratioX * W - this.halfW, ratioY * H - this.halfH);
       if (t < duration - tailSec) {
         this.moveRef = requestAnimationFrame(step);
       } else {
         this.moveRef = null;
-        this.customPos = { rx: targetRatio, ry: startYRatio };
+        this.customPos = { rx: to.rx, ry: to.ry };
       }
     };
     this.moveRef = requestAnimationFrame(step);

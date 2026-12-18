@@ -8,12 +8,40 @@
 'use strict';
 
 Object.assign(PetSprite.prototype, {
+  /**
+   * 换源时同步固定梯子层：只有 up / down 移动动作显示。
+   *
+   * 短梯范围在动作起点量：脚底线取自舞台当前屏幕位置，行程取动作 maxDist 按宠物尺寸缩放；
+   * 之后宠物窗上下移动，梯子窗留在原地。长度 / 位置以窗口内容区比例上报，主进程只落窗口。
+   */
+  syncLadder() {
+    const spec = S.ladderSpec(this.animations, this.anim, this.size);
+    if (!spec) {
+      if (this.ladderOn) {
+        this.ladderOn = false;
+        window.petBridge.setLadder(false);
+      }
+      return;
+    }
+    const stage = document.querySelector('.pet-stage');
+    const viewportH = window.innerHeight;
+    if (!stage || !(viewportH > 0)) return;
+    const rect = stage.getBoundingClientRect();
+    const feetY = rect.top + rect.height * S.LADDER_FEET_RATIO;
+    // 固定层视觉上必须是同一架梯子：长度按动作配置的最大竖向行程固定，不随本次随机距离伸缩。
+    const geometry = S.ladderGeometry(spec, this.size, feetY);
+    this.ladderOn = true;
+    window.petBridge.setLadder(true, geometry.top / viewportH, geometry.height / viewportH);
+  },
+
   switchTo(next, nextOnce, playbackId, url) {
     if (!next) return;
     // 「当前在播哪一段」只在这里写：ended 分流、回空闲补丁、随机链避重都读它。
     // 交给调用方维护时 switchTo(x, false) 会留下过期值，events.js 判「是不是工作动画」就永远不成立。
     this.anim = next;
     this.once = !nextOnce;
+    // 梯子只跟动画名：上下移动的整段动画都显示；下一段不是爬梯时同一处收起。
+    this.syncLadder();
     const pending = this.pending;
     if (pending && pending.anim === next && pending.once === nextOnce) {
       // 防重命中（单动画点击时目标=当前动画，不重播）：仍消费 Q 弹标记，压当前前台视频，
@@ -416,9 +444,8 @@ Object.assign(PetSprite.prototype, {
       : actions[Math.floor(Math.random() * actions.length)];
     if (!chosen) return false;
     const mp = Object.assign({}, moves.default, chosen.params || {});
-    // 朝向 → 走路方向：只看当前 facing。turn 播完会立即同步朝向，所以这里不能再做 XOR 修正，
-    // 否则方向会多翻一次（镜像朝右、人往左走）。
-    const dir = this.facing === 'right' ? 1 : -1;
+    // 方向来自动作自己的 direction：缺省按当前朝向水平走，up / down 走 Y 轴。
+    const { axis, dir } = S.resolveMoveDirection(chosen.direction, this.facing);
     const W = VIEW.w;
     const H = VIEW.h;
     const distScale = this.size / S.PET_REF_WIDTH;
@@ -434,10 +461,12 @@ Object.assign(PetSprite.prototype, {
       W,
       H,
       dir,
+      axis,
       minDist: mp.minDist * distScale,
       maxDist: mp.maxDist * distScale,
       margin: mp.margin, // 同 position() 的 marginX/marginY：配置值不再乘 scale
       halfW: this.halfW,
+      halfH: this.halfH,
       sideAllow: this.sideAllow,
       areas: wanderArea ? [wanderArea] : AREAS,
     });

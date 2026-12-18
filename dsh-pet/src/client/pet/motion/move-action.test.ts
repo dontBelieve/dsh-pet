@@ -18,6 +18,17 @@ const moves: MovesConfig = {
   actions: [{ name: 'walk1' }, { name: 'walk2', params: { maxDist: 200 } }],
 } as unknown as MovesConfig;
 
+const verticalMoves: MovesConfig = {
+  default: { minDist: 80, maxDist: 120, margin: 16, leadSec: 0.2, tailSec: 0.3 },
+  actions: [
+    { name: 'climb-up', direction: 'up' },
+    { name: 'climb-down', direction: 'down' },
+  ],
+};
+
+/** 基准宠物的半高：size 462 的 16:9 画框。 */
+const HALF_H = (PET_REF_WIDTH * 9) / 32;
+
 const base: MoveActionInput = {
   moves,
   facing: 'right',
@@ -25,6 +36,7 @@ const base: MoveActionInput = {
   center: { x: 640, y: 400 },
   viewport: { width: 1280, height: 800 },
   halfW: 130,
+  halfH: HALF_H,
   sideAllow: 20,
   // 固定取第 0 个动作，避免随机导致用例飘。
   random: () => 0,
@@ -44,7 +56,7 @@ describe('planMoveAction —— 自主走位规划', () => {
     assert.ok(action);
     assert.equal(action.anim, 'walk2');
     // 基准尺寸下最大 200px：目标比例不会超过起点 + 200/视口宽
-    assert.ok(action.pending.totalRatio <= 200 / base.viewport.width + 1e-9);
+    assert.ok(action.pending.to.rx - action.pending.from.rx <= 200 / base.viewport.width + 1e-9);
   });
 
   test('方向只看朝向：right → +1，left → -1', () => {
@@ -52,13 +64,13 @@ describe('planMoveAction —— 自主走位规划', () => {
     const left = planMoveAction({ ...base, facing: 'left', preferredName: 'walk1' });
     assert.equal(right?.pending.dir, 1);
     assert.equal(left?.pending.dir, -1);
-    assert.ok((left?.pending.targetRatio ?? 0) < (right?.pending.targetRatio ?? 0));
+    assert.ok((left?.pending.to.rx ?? 0) < (right?.pending.to.rx ?? 0));
   });
 
   test('距离随尺寸等比缩放：尺寸翻倍时走得更远', () => {
     const normal = planMoveAction({ ...base, preferredName: 'walk1', size: PET_REF_WIDTH });
     const big = planMoveAction({ ...base, preferredName: 'walk1', size: PET_REF_WIDTH * 2 });
-    assert.ok((big?.pending.totalRatio ?? 0) > (normal?.pending.totalRatio ?? 0));
+    assert.ok((big?.pending.to.rx ?? 0) > (normal?.pending.to.rx ?? 0));
   });
 
   test('目标越界：返回 null，不返回越界落点', () => {
@@ -71,5 +83,26 @@ describe('planMoveAction —— 自主走位规划', () => {
     const action = planMoveAction({ ...base, preferredName: 'walk1' });
     assert.equal(action?.pending.leadSec, 0.2);
     assert.equal(action?.pending.tailSec, 0.3);
+  });
+});
+
+describe('planMoveAction —— 竖直移动', () => {
+  test('direction = up / down：只改 Y，X 保持不变', () => {
+    const up = planMoveAction({ ...base, moves: verticalMoves, preferredName: 'climb-up' });
+    const down = planMoveAction({ ...base, moves: verticalMoves, preferredName: 'climb-down' });
+    assert.ok(up);
+    assert.ok(down);
+    assert.equal(up.pending.dir, -1);
+    assert.equal(down.pending.dir, 1);
+    assert.equal(up.pending.from.rx, up.pending.to.rx);
+    assert.equal(down.pending.from.rx, down.pending.to.rx);
+    assert.ok(up.pending.to.ry < up.pending.from.ry, 'up 应让中心上移');
+    assert.ok(down.pending.to.ry > down.pending.from.ry, 'down 应让中心下移');
+  });
+
+  test('Y 轴越界：按 halfH + margin 判定并返回 null', () => {
+    const high = { ...base, center: { x: 640, y: 200 }, moves: verticalMoves };
+    assert.equal(planMoveAction({ ...high, preferredName: 'climb-up' }), null);
+    assert.ok(planMoveAction({ ...high, preferredName: 'climb-down' }));
   });
 });

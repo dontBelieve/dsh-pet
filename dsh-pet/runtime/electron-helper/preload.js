@@ -30,6 +30,11 @@ contextBridge.exposeInMainWorld('petBridge', {
       marginT,
     });
   },
+  // 梯子层显隐：当前动画属于上下移动时由主进程显示固定梯子窗。topRatio / heightRatio 是
+  // 本次短梯相对当前窗口内容区的比例，渲染端在动作开始时按脚底位置与行程算好，主进程只落窗口。
+  setLadder(visible, topRatio, heightRatio) {
+    ipcRenderer.send('pet:set-ladder', { visible: !!visible, topRatio, heightRatio });
+  },
   // 点击穿透翻转：窗口默认整窗穿透，渲染端在光标进出身体命中区时上报。
   setInteractive(interactive) {
     ipcRenderer.send('pet:set-interactive', !!interactive);

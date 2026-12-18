@@ -1,16 +1,17 @@
 /**
  * 一次自主走位的规划：选动作、算方向与距离、交给共享层的 `planMove` 判可达性。
+ * 动作的 direction 缺省按左右朝向水平走，up/down 改为竖直移动。
  * 距离按宠物尺寸等比缩放（`minDist`/`maxDist` 是基准宽度下的像素），越界就返回 `null` 让调用方退回原地动作。
  * 纯规划：占用判定（rAF 是否在跑）留在调用方，因为那是 ref 状态。
  * @module dsh-pet/src/client/pet/motion/move-action
  */
-import { planMove, type MovePlan } from '../../../shared/motion.ts';
+import { planMove, resolveMoveDirection, type MovePlan } from '../../../shared/motion.ts';
 import { PET_REF_WIDTH } from '../../../shared/constants.ts';
 import type { MovesConfig } from '../../../shared/types.ts';
 
 /** 一次待执行的走位：几何比例 + 方向与首尾留白（秒）。 */
 export interface PendingMove extends MovePlan {
-  /** 1 = 向右，-1 = 向左。 */
+  /** 沿移动轴的方向：1 = 正方向（X 向右 / Y 向下），-1 = 反方向。 */
   dir: 1 | -1;
   /** 动作开头多少秒内不位移（起脚）。 */
   leadSec: number;
@@ -34,6 +35,8 @@ export interface MoveActionInput {
   viewport: { width: number; height: number };
   /** 盒的半宽。 */
   halfW: number;
+  /** 盒的半高。 */
+  halfH: number;
   /** 身体相对视频盒左右各留的像素（透明边）。 */
   sideAllow: number;
   /** 随机源，默认 `Math.random`；注入以便测试。 */
@@ -63,8 +66,8 @@ export function planMoveAction(input: MoveActionInput): MoveAction | null {
     : actions[Math.floor(random() * actions.length)];
   if (!chosen) return null;
   const params = Object.assign({}, input.moves.default, chosen.params ?? {});
-  // 走路方向只看当前 facing；不要用 turn 动画反推方向。
-  const dir: 1 | -1 = input.facing === 'right' ? 1 : -1;
+  // 方向来自动作自己的 direction：缺省按当前朝向水平走，up / down 走 Y 轴。
+  const { axis, dir } = resolveMoveDirection(chosen.direction, input.facing);
   // 移动距离随宠物缩放：基准尺寸下的 px 按 size / PET_REF_WIDTH 等比放大。
   const distScale = input.size / PET_REF_WIDTH;
   const plan = planMove({
@@ -73,10 +76,12 @@ export function planMoveAction(input: MoveActionInput): MoveAction | null {
     W: input.viewport.width,
     H: input.viewport.height,
     dir,
+    axis,
     minDist: params.minDist * distScale,
     maxDist: params.maxDist * distScale,
     margin: params.margin,
     halfW: input.halfW,
+    halfH: input.halfH,
     sideAllow: input.sideAllow,
   });
   if (plan === null) return null;

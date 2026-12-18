@@ -19,6 +19,8 @@ Object.assign(PetSprite.prototype, {
     this.gen = 0;
     this.anim = this.animations.idle[0] ?? '';
     this.once = true;
+    // 固定梯子层：换源时由 syncLadder 按当前动画是否 up/down 移动维护；初始收起。
+    this.ladderOn = false;
     // 播放回执：当前正在播的第三方点播编号（null = 自播动画，不上报）。单独一个字段是因为
     // 动画名分不出「这一段该不该上报」——菜单点播与第三方 /anim 可以播同名动画。
     this.playback = null;

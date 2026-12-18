@@ -14,6 +14,8 @@ const { TASKBAR_WATCHDOG_TICK_MS, shouldRunTaskbarWatchdog } = require('../taskb
 
 /** 兜底通道的光标轮询间隔（ms）。 */
 const POINTER_POLL_MS = 60;
+/** 梯子窗宽 / 宠物本体宽：梯子条占 0.3 本体宽，窗口两边各留 0.03 给竖轨外沿与投影；该比例也传给梯子页用于反推 --dsh-pet-size。 */
+const LADDER_WINDOW_WIDTH_RATIO = 0.36;
 
 /**
  * 造窗口能力。
@@ -67,6 +69,12 @@ function createWindows({
   const lastPointerZone = new Map();
   /** 宠物间碰撞 broker 状态：petId -> { x, y, vx, vy, size, bottomPad } */
   const petStates = new Map();
+  /** 梯子窗：petId -> BrowserWindow。独立于宠物窗口，创建/显示都先于宠物窗口以保持在它后面。 */
+  const ladderWindows = new Map();
+  /** 梯子内容显隐：petId -> boolean；窗口常驻透明，只切页面上的 is-on。 */
+  const ladderVisible = new Map();
+  /** 本次短梯在宠物窗口内容区里的归一化纵向范围：petId -> { topRatio, heightRatio }。 */
+  const ladderRanges = new Map();
   /** 冒烟期间暂停兜底泵：它按真实光标翻转，会干扰冒烟对渲染端通道的断言 */
   let pointerFallbackPaused = false;
   /** X 服务端不支持 SHAPE 扩展或连接不可用时置真，回退原生穿透逻辑 */
@@ -219,6 +227,155 @@ function createWindows({
     setTimeout(() => reassertTaskbar(win), 0);
   }
 
+  /** 由宠物窗口反查 petId；找不到返回 null（例如不是本模块建的窗口）。 */
+  function petIdOf(win) {
+    for (const [petId, petWin] of windows) {
+      if (petWin === win) return petId;
+    }
+    return null;
+  }
+
+  /**
+   * 梯子窗贴在宠物本体中心的 x 上；纵向取渲染端按脚底位置与本次行程算好的短梯范围，
+   * 不再铺满工作区。梯子窗自身固定，宠物窗随后上下移动时梯子留在屏幕上。
+   */
+  function positionLadder(petId) {
+    const ladder = ladderWindows.get(petId);
+    const petWin = windows.get(petId);
+    const range = ladderRanges.get(petId);
+    if (!ladder || ladder.isDestroyed() || !petWin || petWin.isDestroyed() || !range) return;
+    const bodyWidth = Math.max(
+      1,
+      Number(petStates.get(petId)?.size) || ladder.getContentBounds().width / LADDER_WINDOW_WIDTH_RATIO,
+    );
+    const width = Math.max(1, Math.round(bodyWidth * LADDER_WINDOW_WIDTH_RATIO));
+    const bounds = petWin.getContentBounds();
+    const marginLeft = winMargins.get(petWin.id)?.l;
+    const bodyLeft = Number.isFinite(marginLeft) ? marginLeft : (bounds.width - bodyWidth) / 2;
+    const centerX = bounds.x + bodyLeft + bodyWidth / 2;
+    ladder.setContentBounds({
+      x: Math.round(centerX - width / 2),
+      y: Math.round(bounds.y + range.topRatio * bounds.height),
+      width,
+      height: Math.max(1, Math.round(range.heightRatio * bounds.height)),
+    });
+    // 梯子窗一旦被搬动 / 改高就会被系统重新排到置顶序列前面，把宠物窗重新提回来：
+    // 两者都是置顶窗，只有宠物窗在梯子之上，透明区域才会把梯子透出来而不遮挡本体。
+    petWin.moveTop();
+  }
+
+  /** 通知渲染端按当前显隐状态切梯子内容；窗口本身不显隐，保证顶层顺序不变。 */
+  function applyLadderVisibility(petId) {
+    const ladder = ladderWindows.get(petId);
+    if (!ladder || ladder.isDestroyed()) return;
+    const on = ladderVisible.get(petId) === true;
+    void ladder.webContents
+      .executeJavaScript(
+        "document.getElementById('ladder')?.classList.toggle('is-on', " + (on ? 'true' : 'false') + ');',
+      )
+      .catch(() => {
+        /* 页面还在导航或已销毁：did-finish-load 会按当前状态补写，这里不遮住宠物主体。 */
+      });
+  }
+
+  /**
+   * 切梯子内容显隐并更新短梯范围。
+   * 显隐只动页面内容不隐藏窗口：窗口从启动起就在顶层顺序里，宠物窗后建，始终压在它上面。
+   */
+  function setLadderVisible(petId, payload) {
+    const ladder = ladderWindows.get(petId);
+    if (!ladder || ladder.isDestroyed()) return;
+    const on = payload && payload.visible === true;
+    const topRatio = Number(payload?.topRatio);
+    const heightRatio = Number(payload?.heightRatio);
+    if (!on || !Number.isFinite(topRatio) || !Number.isFinite(heightRatio) || heightRatio <= 0) {
+      if (ladderVisible.get(petId) !== false) {
+        ladderVisible.set(petId, false);
+        applyLadderVisibility(petId);
+      }
+      return;
+    }
+    ladderRanges.set(petId, { topRatio, heightRatio });
+    ladderVisible.set(petId, true);
+    positionLadder(petId);
+    applyLadderVisibility(petId);
+  }
+
+  /** IPC 入口：渲染端只知道自己的窗口，主进程按窗口查 petId。 */
+  function setLadderVisibleForWindow(win, payload) {
+    const petId = petIdOf(win);
+    if (petId !== null) setLadderVisible(petId, payload);
+  }
+
+  /** 销毁某只宠物的梯子窗（宠物窗关闭或全局重建时调用）。 */
+  function destroyLadder(petId) {
+    const ladder = ladderWindows.get(petId);
+    ladderWindows.delete(petId);
+    ladderVisible.delete(petId);
+    ladderRanges.delete(petId);
+    if (!ladder || ladder.isDestroyed()) return;
+    try {
+      ladder.destroy();
+    } catch (e) {
+      console.error('[dsh-pet-desktop-helper] ladder window destroy failed:', String(e && e.message ? e.message : e));
+    }
+  }
+
+  /** 建一只梯子窗；必须在宠物窗之前调用，同为置顶窗时后建的宠物窗才会压在它上面。 */
+  function createLadderWindow(pet, geo, scale) {
+    const bodyWidth = Math.max(1, pet.size * scale);
+    const width = Math.max(1, Math.round(bodyWidth * LADDER_WINDOW_WIDTH_RATIO));
+    const ladder = new BrowserWindow({
+      x: Math.round(geo.hull.x + geo.hull.width / 2 - width / 2),
+      y: geo.hull.y,
+      width,
+      height: geo.hull.height,
+      show: false,
+      useContentSize: true,
+      transparent: true,
+      backgroundColor: '#00000000',
+      frame: false,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      hasShadow: false,
+      focusable: false,
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        spellcheck: false,
+      },
+    });
+    ladder.setAlwaysOnTop(true, topmostLevel(process.platform));
+    ladder.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    ladder.webContents.setBackgroundThrottling(false);
+    ladder.setIgnoreMouseEvents(true, { forward: true });
+    ladder.on('show', () => keepOffTaskbar(ladder));
+    ladder.webContents.on('context-menu', (event) => event.preventDefault());
+    ladder.webContents.once('did-finish-load', () => applyLadderVisibility(pet.id));
+    ladder.on('closed', () => {
+      if (ladderWindows.get(pet.id) === ladder) {
+        ladderWindows.delete(pet.id);
+        ladderVisible.delete(pet.id);
+        ladderRanges.delete(pet.id);
+      }
+    });
+    // 先显示再建宠物窗：同为置顶窗时后建的宠物窗在上面；梯子内容默认透明，开局不会露出来。
+    ladder.showInactive();
+    ladder
+      .loadFile(path.join(helperDir, 'ladder.html'), { query: { ratio: String(LADDER_WINDOW_WIDTH_RATIO) } })
+      .catch((error) => {
+        console.error(`[dsh-pet-desktop-helper] ladder page load failed (${pet.id}):`, error);
+        if (!ladder.isDestroyed()) ladder.destroy();
+      });
+    return ladder;
+  }
+
   /** 看门狗定时器句柄；null 表示未启动。 */
   let taskbarWatchdogTimer = null;
 
@@ -359,6 +516,7 @@ function createWindows({
     win.on('closed', () => {
       stopPointerFallback();
       stopTopmostWatchdog();
+      destroyLadder(pet.id);
       windows.delete(pet.id);
       petStates.delete(pet.id);
       broadcastPetStates();
@@ -405,11 +563,15 @@ function createWindows({
     };
   }
 
-  /** 按 DSH_PET_PETS 建齐所有窗口。 */
+  /** 按 DSH_PET_PETS 建齐所有窗口：先梯子、后宠物，保证同为置顶时梯子永远在宠物后面。 */
   function createPetWindows() {
     const geo = deskGeometry();
     const scale = dpi.petScale();
-    for (const pet of petsFromEnv()) windows.set(pet.id, createPetWindow(pet, geo, scale));
+    const pets = petsFromEnv();
+    for (const pet of pets) {
+      if (!ladderWindows.has(pet.id)) ladderWindows.set(pet.id, createLadderWindow(pet, geo, scale));
+    }
+    for (const pet of pets) windows.set(pet.id, createPetWindow(pet, geo, scale));
     startTaskbarWatchdog();
   }
 
@@ -420,6 +582,7 @@ function createWindows({
    * 位置时重建一次，主屏缩放自查发现缓存过期时也重建一次。
    */
   function closeAllPetWindows() {
+    for (const petId of [...ladderWindows.keys()]) destroyLadder(petId);
     for (const win of windows.values()) {
       try {
         win.destroy();
@@ -444,6 +607,7 @@ function createWindows({
     syncWindowShape,
     updatePetState,
     broadcastPetStates,
+    setLadderVisibleForWindow,
     keepOffTaskbar,
     stopTaskbarWatchdog,
     setPointerFallbackPaused: (paused) => {
